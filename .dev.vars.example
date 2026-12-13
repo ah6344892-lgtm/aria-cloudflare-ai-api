@@ -1,0 +1,4 @@
+# Copy to .dev.vars for local `wrangler dev` testing.
+# In Cloudflare Dashboard -> Worker -> Settings -> Variables and Secrets,
+# add ARIA_API_KEY as a Secret.
+ARIA_API_KEY=change-this-to-your-secret-key

@@ -1,0 +1,12 @@
+name = "aria-ai-api"
+main = "src/index.js"
+compatibility_date = "2024-12-01"
+
+[ai]
+binding = "AI"
+
+[vars]
+DEFAULT_MODEL = "auto"
+ROMAN_URDU_MODEL = "@cf/qwen/qwen2.5-72b-instruct"
+CODING_MODEL = "@cf/qwen/qwen2.5-coder-32b-instruct"
+FALLBACK_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
