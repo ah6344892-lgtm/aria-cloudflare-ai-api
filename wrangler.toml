@@ -7,14 +7,6 @@ binding = "AI"
 
 [vars]
 DEFAULT_MODEL = "auto"
-FAST_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast"
 ROMAN_URDU_MODEL = "@cf/qwen/qwen2.5-72b-instruct"
 CODING_MODEL = "@cf/qwen/qwen2.5-coder-32b-instruct"
-REASONING_MODEL = "@cf/qwen/qwq-32b"
 FALLBACK_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
-RATE_LIMIT_PER_MIN = "60"
-REQUIRE_AUTH = "false"
-ALLOWED_ORIGINS = "*"
-
-# Secrets (configure via `wrangler secret put` or Cloudflare Dashboard -> Variables and Secrets):
-# - ARIA_API_KEY
