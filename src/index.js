@@ -199,16 +199,23 @@ export default {
       const { isCoding, isRomanUrdu, candidates } = detectIntentAndSelectModels(body.model, messages, env);
       const finalMessages = enhanceMessages(messages, isCoding, isRomanUrdu);
       const temperature = typeof body.temperature === "number" ? body.temperature : isCoding ? 0.2 : 0.35;
-      const max_tokens = typeof body.max_tokens === "number" ? Math.min(4096, Math.max(64, body.max_tokens)) : 2048;
+      const max_tokens = typeof body.max_tokens === "number" ? Math.min(8192, Math.max(64, body.max_tokens)) : (isCoding ? 4096 : 2048);
 
       let lastErr = null;
       for (const cfModel of candidates) {
         try {
-          const aiResult = await env.AI.run(cfModel, {
+          const aiPromise = env.AI.run(cfModel, {
             messages: finalMessages,
             temperature,
             max_tokens,
+            stream: Boolean(body.stream),
           });
+          if (body.stream) {
+            return new Response(aiPromise, {
+              headers: { "Content-Type": "text/event-stream", ...CORS_HEADERS },
+            });
+          }
+          const aiResult = await aiPromise;
           const replyText = extractReplyText(aiResult);
           if (!replyText) continue;
 
