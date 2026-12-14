@@ -7,6 +7,11 @@ binding = "AI"
 
 [vars]
 DEFAULT_MODEL = "auto"
-ROMAN_URDU_MODEL = "@cf/qwen/qwen2.5-72b-instruct"
+FAST_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast"
+ROMAN_URDU_MODEL = "@cf/qwen/qwen3-30b-a3b-fp8"
+STRONG_CHAT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 CODING_MODEL = "@cf/qwen/qwen2.5-coder-32b-instruct"
-FALLBACK_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+REASONING_MODEL = "@cf/qwen/qwq-32b"
+FALLBACK_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct"
+ALLOWED_ORIGINS = "*"
+RATE_LIMIT_PER_MIN = "60"
