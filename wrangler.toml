@@ -1,6 +1,6 @@
 name = "aria-cloudflare-ai-api"
 main = "src/index.js"
-compatibility_date = "2024-12-01"
+compatibility_date = "2025-01-01"
 
 [ai]
 binding = "AI"
@@ -13,8 +13,68 @@ STRONG_CHAT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 CODING_MODEL = "@cf/qwen/qwen2.5-coder-32b-instruct"
 REASONING_MODEL = "@cf/qwen/qwq-32b"
 FALLBACK_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct"
-ALLOWED_ORIGINS = "*"
 VISION_MODEL = "@cf/meta/llama-3.2-11b-vision-instruct"
 AGENT_MODEL = "@cf/meta/llama-3.2-11b-vision-instruct"
+EMBEDDING_MODEL = "@cf/baai/bge-m3"
+STT_MODEL = "@cf/openai/whisper-large-v3-turbo"
+TTS_MODEL = "@cf/myshell-ai/melotts"
+IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell"
+ALLOWED_ORIGINS = "https://hamzixtechstudio.dpdns.org,https://hamzixtech-studio.vercel.app,http://localhost:3000,http://127.0.0.1:3000"
 MAX_PAYLOAD_BYTES = "2500000"
 RATE_LIMIT_PER_MIN = "120"
+CACHE_TTL_SECONDS = "3600"
+DAILY_REQUEST_LIMIT = "0"
+DAILY_NEURON_ESTIMATE_LIMIT = "0"
+REQUIRE_HMAC = "false"
+# IP_ALLOWLIST = "1.2.3.4,5.6.7.8"
+DEPLOYMENT_NAME = "production"
+DEPLOYMENT_SLOT = "blue"
+CANARY_PERCENT = "0"
+STRICT_VERSION_ROUTING = "false"
+PROMPT_FIREWALL_MODE = "block"
+SESSION_TTL_SECONDS = "86400"
+FEATURE_FLAGS_JSON = "{}"
+DEFAULT_LANGUAGE = "roman_urdu"
+# OFFLINE_MODEL_URL = "https://example.com/model.gguf"
+# GENERATION_RUNNER_NAME = "boss-generation-provider"
+# SSO/passkey boss provider config dega; secrets dashboard se dalen:
+# SSO_ISSUER, SSO_AUTHORIZATION_ENDPOINT, SSO_TOKEN_ENDPOINT, SSO_CLIENT_ID,
+# SSO_CLIENT_SECRET, SSO_REDIRECT_URI, PASSKEY_RP_ID, PASSKEY_RP_NAME, PASSKEY_VERIFY_URL
+# Secrets dashboard se: ARIA_API_KEY, ARIA_API_KEY_2, CLIENT_KEYS_JSON, WEBHOOK_SECRET
+
+# --- Durable storage: boss Cloudflare mein bana kar IDs yahan dalen, phir uncomment karen ---
+# [[kv_namespaces]]
+# binding = "ARIA_KV"
+# id = "BOSS_KV_NAMESPACE_ID"
+#
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "aria-usage"
+# database_id = "BOSS_D1_DATABASE_ID"
+#
+# [[vectorize]]
+# binding = "VECTORIZE"
+# index_name = "aria-rag"
+#
+# [[queues.producers]]
+# binding = "JOB_QUEUE"
+# queue = "aria-jobs"
+#
+# [[queues.consumers]]
+# queue = "aria-jobs"
+# max_batch_size = 5
+#
+# Custom domain: pehle domain Cloudflare zone mein ho, phir:
+# routes = [{ pattern = "api.example.com", custom_domain = true }]
+
+[env.staging]
+name = "aria-cloudflare-ai-api-staging"
+
+[env.staging.ai]
+binding = "AI"
+
+[env.staging.vars]
+DEFAULT_MODEL = "auto"
+ALLOWED_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000"
+MAX_PAYLOAD_BYTES = "2500000"
+RATE_LIMIT_PER_MIN = "60"
