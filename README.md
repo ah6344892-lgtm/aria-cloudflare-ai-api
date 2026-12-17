@@ -1,6 +1,38 @@
-# ARIA 7.0 PRO MAX — Cloudflare Workers AI API
+# ARIA 8.0 PRO MAX — Cloudflare Workers AI API
 
-High-performance, OpenAI-compatible multi-brain AI API running on Cloudflare Workers AI GPUs (0% CPU load on Streamlit Cloud or local laptop).
+High-performance, OpenAI-compatible multi-brain chat + vision AI API running on Cloudflare Workers AI GPUs.
+
+## ARIA 8.0 Vision / Laptop Agent Upgrade
+
+- Dedicated vision model: `@cf/meta/llama-3.2-11b-vision-instruct`
+- Multimodal fallback: Llama 4 Scout
+- New endpoints: `POST /v1/vision` and `POST /api/vision`
+- `/v1/chat/completions` now accepts OpenAI-style `image_url` message parts,
+  plus top-level `image`, `image_base64`, `screenshot`, or `images`
+- Payload limit raised from 140KB to configurable 2.5MB
+  (`MAX_PAYLOAD_BYTES`, maximum 5MB)
+- `response_format: {"type":"json_object"}` support for agent actions
+- Health endpoint reports vision/agent capabilities
+- Worker name corrected to `aria-cloudflare-ai-api`
+
+Example vision request:
+
+```json
+{
+  "model": "aria-agent",
+  "response_format": {"type": "json_object"},
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {"type": "text", "text": "Screen par Save button kahan hai? JSON mein x,y do."},
+        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,..."}}
+      ]
+    }
+  ]
+}
+```
+
 
 ## 1. Key Upgrades in 7.0 PRO MAX
 - **Verified Cloudflare Workers AI Models**:
@@ -43,3 +75,5 @@ High-performance, OpenAI-compatible multi-brain AI API running on Cloudflare Wor
 - `GET /v1/models` — OpenAI-compatible model list (requires `ARIA_API_KEY` if set).
 - `POST /v1/chat/completions` — OpenAI-compatible chat completions (supports `stream: true`).
 - `POST /api/chat` — Simplified JSON chat endpoint (`{ ok, model, routed_as, request_id, reply }`).
+- `POST /v1/vision` — OpenAI-compatible screenshot/image understanding.
+- `POST /api/vision` — Simplified vision endpoint.
