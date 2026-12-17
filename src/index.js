@@ -1,5 +1,5 @@
 /**
- * ARIA 7.0 PRO MAX — Production Multi-Brain Cloudflare Workers AI API
+ * ARIA 8.0 PRO MAX — Production Multi-Brain + Vision Cloudflare Workers AI API
  *
  * Features:
  * - Verified Cloudflare Workers AI model registry
@@ -8,6 +8,8 @@
  * - Automatic failover + exponential backoff on transient errors (stops cleanly on 4006 quota)
  * - Constant-time API key auth, configurable CORS, payload & message bounds, per-IP rate limiting
  * - SSE streaming, Request-ID tracing, and structured JSON error responses
+ * - Vision/agent mode: screenshot image input, OpenAI-style image_url parts,
+ *   dedicated /v1/vision endpoint, larger configurable payload limit
  */
 
 const MODEL_ALIASES = {
@@ -18,6 +20,9 @@ const MODEL_ALIASES = {
   "qwen-2.5-coder-32b": "@cf/qwen/qwen2.5-coder-32b-instruct",
   "qwq-32b": "@cf/qwen/qwq-32b",
   "mistral-small-24b": "@cf/mistralai/mistral-small-3.1-24b-instruct",
+  "llama-3.2-vision": "@cf/meta/llama-3.2-11b-vision-instruct",
+  "aria-vision": "@cf/meta/llama-3.2-11b-vision-instruct",
+  "aria-agent": "@cf/meta/llama-3.2-11b-vision-instruct",
   // Backward-compatible aliases
   "qwen-2.5-72b": "@cf/qwen/qwen2.5-72b-instruct",
   "deepseek-r1-32b": "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
@@ -42,7 +47,13 @@ const ROMAN_URDU_REGEX =
   /\b(?:kya|kia|kaise|kasy|kaisi|hai|hy|hain|hn|ho|hoon|main|ma|mein|me|tum|aap|ap|kar|kr|karo|kro|kren|karna|krna|krta|krti|bnani|banani|banao|bana|bnayen|nahi|ni|nhi|theek|thik|acha|accha|bhai|yaar|boss|samjhao|batao|btayen|likho|likhen|chahiye|chahie|masla|kaam|abhi|pahly|pehle|baad|sath|saath|mera|meri|apna|apni|hamara|hm|hum|chalen|bhejen|chalao|dikhao|sunao|samajh|mushkil|aasan|tez|behtar|shukriya|meherbani|zaroor|bilkul|wese|lekin|magar|kionkih|kyunki|taake|takih|waghera|hona|hoga|hogi|rha|rhi|rhe|gya|gyi|gye|dia|di|diye|lia|li|liye|skta|skti|skte|chuka|chuki|mazeed|dono|koi|bhi|sirf|just)\b/i;
 
 const RATE_BUCKETS = new Map();
-const MAX_PAYLOAD_BYTES = 140000;
+const DEFAULT_MAX_PAYLOAD_BYTES = 2500000;
+
+function maxPayloadBytes(env) {
+  const configured = Number(env.MAX_PAYLOAD_BYTES || DEFAULT_MAX_PAYLOAD_BYTES);
+  if (!Number.isFinite(configured)) return DEFAULT_MAX_PAYLOAD_BYTES;
+  return Math.max(140000, Math.min(5000000, configured));
+}
 
 function buildCorsHeaders(request, env) {
   const rawAllowed = String(env.ALLOWED_ORIGINS || "*").trim();
@@ -129,34 +140,99 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-function normalizeMessages(messages) {
-  if (!Array.isArray(messages)) return [];
-  const cleaned = messages
-    .filter((m) => m && typeof m === "object")
-    .map((m) => ({
-      role: ["system", "user", "assistant"].includes(m.role) ? m.role : "user",
-      content:
-        typeof m.content === "string"
-          ? m.content
-          : Array.isArray(m.content)
-          ? m.content.map((p) => (typeof p === "string" ? p : p?.text || "")).join("\n")
-          : String(m.content ?? ""),
-    }))
-    .filter((m) => m.content.trim().length > 0);
-
-  if (cleaned.length <= 16) return cleaned;
-  const firstSys = cleaned[0]?.role === "system" ? [cleaned[0]] : [];
-  const tail = cleaned.slice(-14).filter((m, i) => !(i === 0 && firstSys.length && m === firstSys[0]));
-  return [...firstSys, ...tail];
+function extractImageValue(value) {
+  if (!value) return "";
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "object") {
+    return String(value.url || value.image_url || value.data || "").trim();
+  }
+  return "";
 }
 
-function classifyIntentAndSelectModels(requested, messages, env) {
+function normalizeImageData(value) {
+  const raw = extractImageValue(value);
+  if (!raw) return "";
+  if (raw.startsWith("data:image/") || raw.startsWith("https://")) return raw;
+  // Bare base64 ko JPEG data URL bana do; agent hamesha JPEG bhejta hai.
+  return `data:image/jpeg;base64,${raw}`;
+}
+
+function normalizeMessages(messages) {
+  if (!Array.isArray(messages)) return { messages: [], images: [] };
+  const images = [];
+  const cleaned = messages
+    .filter((m) => m && typeof m === "object")
+    .map((m) => {
+      let content = "";
+      if (typeof m.content === "string") {
+        content = m.content;
+      } else if (Array.isArray(m.content)) {
+        const textParts = [];
+        for (const part of m.content) {
+          if (typeof part === "string") {
+            textParts.push(part);
+          } else if (part?.type === "image_url" || part?.type === "input_image" || part?.image_url) {
+            const image = normalizeImageData(part.image_url || part.url || part.data);
+            if (image) images.push(image);
+          } else if (part?.text) {
+            textParts.push(String(part.text));
+          }
+        }
+        content = textParts.join("\n");
+      } else {
+        content = String(m.content ?? "");
+      }
+      return {
+        role: ["system", "user", "assistant"].includes(m.role) ? m.role : "user",
+        content,
+      };
+    })
+    .filter((m) => m.content.trim().length > 0);
+
+  let trimmed = cleaned;
+  if (cleaned.length > 16) {
+    const firstSys = cleaned[0]?.role === "system" ? [cleaned[0]] : [];
+    const tail = cleaned.slice(-14).filter((m, i) => !(i === 0 && firstSys.length && m === firstSys[0]));
+    trimmed = [...firstSys, ...tail];
+  }
+  return { messages: trimmed, images: images.slice(0, 4) };
+}
+
+function buildModelInput(cfModel, messages, images, temperature, maxTokens, stream = false) {
+  const input = { messages, temperature, max_tokens: maxTokens };
+  if (stream) input.stream = true;
+  if (!images.length) return input;
+
+  if (cfModel.includes("llama-3.2-11b-vision")) {
+    // Cloudflare Llama Vision format: messages + image data URL.
+    input.image = images[0];
+    return input;
+  }
+
+  // Llama 4 Scout / multimodal OpenAI-style image parts.
+  const multimodalMessages = messages.map((message, index) => {
+    const isLastUser = index === messages.map((m) => m.role).lastIndexOf("user");
+    if (!isLastUser) return message;
+    return {
+      role: message.role,
+      content: [
+        { type: "text", text: message.content },
+        ...images.map((url) => ({ type: "image_url", image_url: { url } })),
+      ],
+    };
+  });
+  return { ...input, messages: multimodalMessages };
+}
+
+function classifyIntentAndSelectModels(requested, messages, env, hasImages = false) {
   const fastModel = env.FAST_MODEL || MODEL_ALIASES["llama-3.1-8b"];
   const urduModel = env.ROMAN_URDU_MODEL || MODEL_ALIASES["qwen3-30b"];
   const strongChatModel = env.STRONG_CHAT_MODEL || MODEL_ALIASES["llama-3.3-70b"];
   const codingModel = env.CODING_MODEL || MODEL_ALIASES["qwen-2.5-coder-32b"];
   const reasoningModel = env.REASONING_MODEL || MODEL_ALIASES["qwq-32b"];
   const scoutModel = env.FALLBACK_MODEL || MODEL_ALIASES["llama-4-scout-17b"];
+  const visionModel = env.VISION_MODEL || MODEL_ALIASES["aria-vision"];
+  const agentModel = env.AGENT_MODEL || visionModel;
 
   const lastUserMsg = [...messages].reverse().find((m) => m.role === "user")?.content || "";
   const wordCount = lastUserMsg.trim().split(/\s+/).filter(Boolean).length;
@@ -168,8 +244,9 @@ function classifyIntentAndSelectModels(requested, messages, env) {
   const isUrduScript = URDU_SCRIPT_REGEX.test(lastUserMsg);
   const isRomanUrdu = !isUrduScript && ROMAN_URDU_REGEX.test(lastUserMsg);
 
-  let intent = "general";
-  if (isCoding) intent = "coding";
+  let intent = hasImages ? "vision_agent" : "general";
+  if (hasImages) intent = "vision_agent";
+  else if (isCoding) intent = "coding";
   else if (isVideoScript) intent = "video_scripting";
   else if (isReasoning) intent = "reasoning";
   else if (isResearch) intent = "research";
@@ -188,12 +265,16 @@ function classifyIntentAndSelectModels(requested, messages, env) {
       isCoding,
       isUrduScript,
       isRomanUrdu,
-      candidates: [...new Set([explicit, strongChatModel, scoutModel, fastModel])],
+      candidates: hasImages
+        ? [...new Set([explicit, visionModel, scoutModel])]
+        : [...new Set([explicit, strongChatModel, scoutModel, fastModel])],
     };
   }
 
   let candidates;
-  if (intent === "coding") {
+  if (intent === "vision_agent") {
+    candidates = [agentModel, visionModel, scoutModel];
+  } else if (intent === "coding") {
     candidates = [codingModel, strongChatModel, urduModel, scoutModel];
   } else if (intent === "reasoning") {
     candidates = [urduModel, strongChatModel, reasoningModel, scoutModel];
@@ -286,8 +367,8 @@ export default {
         env,
         {
           ok: true,
-          version: "7.0-pro-max",
-          service: "ARIA 7.0 PRO MAX — Multi-Brain Cloudflare AI API",
+          version: "8.0-pro-max",
+          service: "ARIA 8.0 PRO MAX — Multi-Brain + Vision Cloudflare AI API",
           ai_binding: Boolean(env.AI),
           auth_enabled: Boolean((env.ARIA_API_KEY || "").trim()),
           routing: {
@@ -296,8 +377,20 @@ export default {
             coding: env.CODING_MODEL || MODEL_ALIASES["qwen-2.5-coder-32b"],
             strong_chat: env.STRONG_CHAT_MODEL || MODEL_ALIASES["llama-3.3-70b"],
             fallback: env.FALLBACK_MODEL || MODEL_ALIASES["llama-4-scout-17b"],
+            vision_agent: env.AGENT_MODEL || env.VISION_MODEL || MODEL_ALIASES["aria-vision"],
+            vision_fallback: env.FALLBACK_MODEL || MODEL_ALIASES["llama-4-scout-17b"],
           },
-          endpoints: ["/health", "/v1/models", "/v1/chat/completions", "/api/chat"],
+          capabilities: {
+            chat: true,
+            roman_urdu: true,
+            coding: true,
+            vision: true,
+            screenshot_agent: true,
+            image_url_parts: true,
+            streaming: true,
+            max_payload_bytes: maxPayloadBytes(env),
+          },
+          endpoints: ["/health", "/v1/models", "/v1/chat/completions", "/v1/vision", "/api/chat", "/api/vision"],
         },
         200,
         { "Cache-Control": "public, max-age=120", "X-Request-Id": reqId }
@@ -310,7 +403,8 @@ export default {
 
     if (request.method === "GET" && path === "/v1/models") {
       const models = [
-        { id: "auto", object: "model", owned_by: "aria-7.0-router", cf_model: "auto (Intent-Routed Multi-Brain)" },
+        { id: "auto", object: "model", owned_by: "aria-8.0-router", cf_model: "auto (Intent-Routed Multi-Brain)", capabilities: ["chat", "vision"] },
+        { id: "aria-agent", object: "model", owned_by: "aria-8.0-router", cf_model: env.AGENT_MODEL || MODEL_ALIASES["aria-agent"], capabilities: ["vision", "screenshot_agent", "json"] },
         ...Object.entries(MODEL_ALIASES).map(([alias, cfId]) => ({
           id: alias,
           object: "model",
@@ -327,7 +421,10 @@ export default {
       );
     }
 
-    if (request.method === "POST" && (path === "/v1/chat/completions" || path === "/api/chat")) {
+    if (
+      request.method === "POST" &&
+      ["/v1/chat/completions", "/api/chat", "/v1/vision", "/api/vision"].includes(path)
+    ) {
       if (!env.AI) {
         return errorResponse(request, env, 500, "Workers AI binding 'AI' is not configured.", "server_error", "missing_ai_binding", reqId);
       }
@@ -338,24 +435,38 @@ export default {
         });
       }
 
+      const payloadLimit = maxPayloadBytes(env);
       const contentLen = Number(request.headers.get("Content-Length") || 0);
-      if (contentLen > MAX_PAYLOAD_BYTES) {
-        return errorResponse(request, env, 413, "Request payload exceeds 140KB limit.", "invalid_request_error", "payload_too_large", reqId);
+      if (contentLen > payloadLimit) {
+        return errorResponse(request, env, 413, `Request payload exceeds ${payloadLimit} byte limit.`, "invalid_request_error", "payload_too_large", reqId);
       }
 
       let rawText;
       let body;
       try {
         rawText = await request.text();
-        if (rawText.length > MAX_PAYLOAD_BYTES) {
-          return errorResponse(request, env, 413, "Request payload exceeds 140KB limit.", "invalid_request_error", "payload_too_large", reqId);
+        if (rawText.length > payloadLimit) {
+          return errorResponse(request, env, 413, `Request payload exceeds ${payloadLimit} byte limit.`, "invalid_request_error", "payload_too_large", reqId);
         }
         body = JSON.parse(rawText);
       } catch {
         return errorResponse(request, env, 400, "Invalid JSON request body.", "invalid_request_error", "invalid_json", reqId);
       }
 
-      let messages = normalizeMessages(body.messages);
+      const normalized = normalizeMessages(body.messages);
+      let messages = normalized.messages;
+      const images = [...normalized.images];
+      for (const candidate of [body.image, body.image_base64, body.screenshot]) {
+        const image = normalizeImageData(candidate);
+        if (image) images.push(image);
+      }
+      if (Array.isArray(body.images)) {
+        for (const candidate of body.images) {
+          const image = normalizeImageData(candidate);
+          if (image) images.push(image);
+        }
+      }
+      const uniqueImages = [...new Set(images)].slice(0, 4);
       if (messages.length === 0 && body.prompt) {
         if (body.system) messages.push({ role: "system", content: String(body.system) });
         messages.push({ role: "user", content: String(body.prompt) });
@@ -364,12 +475,26 @@ export default {
         return errorResponse(request, env, 400, "No messages or prompt provided.", "invalid_request_error", "missing_messages", reqId);
       }
 
+      const requestedModel =
+        path.includes("vision") && (!body.model || body.model === "auto")
+          ? "aria-agent"
+          : body.model;
       const { intent, isCoding, isUrduScript, isRomanUrdu, candidates } = classifyIntentAndSelectModels(
-        body.model,
+        requestedModel,
         messages,
-        env
+        env,
+        uniqueImages.length > 0
       );
-      const finalMessages = enhanceMessages(messages, isCoding, isUrduScript, isRomanUrdu);
+      let finalMessages = enhanceMessages(messages, isCoding, isUrduScript, isRomanUrdu);
+      if (body.response_format?.type === "json_object" || body.json === true) {
+        finalMessages = [
+          {
+            role: "system",
+            content: "Return ONLY one valid JSON object. No markdown, no explanation, no code fence.",
+          },
+          ...finalMessages,
+        ];
+      }
       const temperature =
         typeof body.temperature === "number" ? Math.max(0, Math.min(1.5, body.temperature)) : isCoding ? 0.2 : 0.35;
       const max_tokens =
@@ -378,19 +503,17 @@ export default {
           : isCoding
           ? 4096
           : 1536;
-      const perModelTimeoutMs = isCoding ? 55000 : 32000;
+      const perModelTimeoutMs = uniqueImages.length ? 60000 : isCoding ? 55000 : 32000;
 
       let lastErr = null;
       for (let idx = 0; idx < candidates.length; idx++) {
         const cfModel = candidates[idx];
         try {
           if (body.stream) {
-            const streamRes = await env.AI.run(cfModel, {
-              messages: finalMessages,
-              temperature,
-              max_tokens,
-              stream: true,
-            });
+            const streamRes = await env.AI.run(
+              cfModel,
+              buildModelInput(cfModel, finalMessages, uniqueImages, temperature, max_tokens, true)
+            );
             return new Response(streamRes, {
               headers: {
                 "Content-Type": "text/event-stream",
@@ -403,11 +526,10 @@ export default {
           }
 
           const aiResult = await runWithTimeout(
-            env.AI.run(cfModel, {
-              messages: finalMessages,
-              temperature,
-              max_tokens,
-            }),
+            env.AI.run(
+              cfModel,
+              buildModelInput(cfModel, finalMessages, uniqueImages, temperature, max_tokens)
+            ),
             perModelTimeoutMs
           );
           const replyText = extractReplyText(aiResult);
@@ -419,7 +541,7 @@ export default {
             "X-Intent-Routed": intent,
           };
 
-          if (path === "/api/chat") {
+          if (path === "/api/chat" || path === "/api/vision") {
             return jsonResponse(
               request,
               env,
